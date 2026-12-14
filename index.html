@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111418">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Run">
+<title>Run Tracker</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<style>
+  :root { color-scheme: dark; --bg:#111418; --fg:#f2f4f7; --dim:#8a94a3; --go:#22c55e; --pause:#f59e0b; --stop:#ef4444; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { display:flex; flex-direction:column; min-height:100dvh;
+    padding: max(16px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom)); }
+  #status { font-size:14px; color:var(--dim); text-align:center; min-height:1.4em; }
+  #status.ok::before { content:"● "; color:var(--go); }
+  #status.weak::before { content:"● "; color:var(--pause); }
+  #status.bad::before { content:"● "; color:var(--stop); }
+  main { flex:1; display:flex; flex-direction:column; justify-content:center; gap:28px; text-align:center; }
+  .label { font-size:15px; letter-spacing:.12em; text-transform:uppercase; color:var(--dim); }
+  #miles { font-size: clamp(72px, 26vw, 140px); font-weight:700; line-height:1; font-variant-numeric: tabular-nums; }
+  .row { display:flex; gap:12px; }
+  .row > div { flex:1; }
+  .val { font-size: clamp(34px, 11vw, 56px); font-weight:600; font-variant-numeric: tabular-nums; }
+  .controls { display:flex; gap:12px; }
+  button { flex:1; border:0; border-radius:18px; padding:26px 0; font-size:22px; font-weight:700; color:#0b0d10; }
+  button:disabled { opacity:.25; }
+  #start { background:var(--go); }
+  #pause { background:var(--pause); }
+  #stop  { background:var(--stop); color:#fff; }
+  #note { font-size:13px; color:var(--dim); text-align:center; margin-top:14px; min-height:1.2em; }
+</style>
+</head>
+<body>
+  <div id="status">Tap Start to find GPS</div>
+  <main>
+    <div>
+      <div id="miles">0.00</div>
+      <div class="label">miles</div>
+    </div>
+    <div class="row">
+      <div><div class="val" id="time">0:00</div><div class="label">time</div></div>
+      <div><div class="val" id="pace">--:--</div><div class="label">pace / mi</div></div>
+    </div>
+  </main>
+  <div class="controls">
+    <button id="start">Start</button>
+    <button id="pause" disabled>Pause</button>
+    <button id="stop" disabled>Stop</button>
+  </div>
+  <div id="note"></div>
+
+<script src="tracker.js"></script>
+<script>
+(() => {
+  const T = window.RunMath;
+  const $ = id => document.getElementById(id);
+  const KEY = 'run-tracker-state-v1';
+
+  // state: idle | running | paused | stopped
+  let s = { state:'idle', meters:0, elapsedMs:0, runningSince:null, last:null };
+  let watchId = null, wakeLock = null, tick = null, lastFix = null;
+
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch {} }
+  function load() {
+    try { const v = JSON.parse(localStorage.getItem(KEY)); if (v && v.state) s = v; } catch {}
+  }
+
+  function elapsed() {
+    return s.elapsedMs + (s.state === 'running' && s.runningSince ? Date.now() - s.runningSince : 0);
+  }
+
+  function render() {
+    const ms = elapsed(), mi = s.meters / T.METERS_PER_MILE;
+    $('miles').textContent = mi.toFixed(2);
+    $('time').textContent = T.fmtDuration(ms);
+    $('pace').textContent = mi >= 0.05 ? T.fmtDuration(ms / mi) : '--:--';
+    $('start').disabled = s.state === 'running' || s.state === 'paused';
+    $('start').textContent = s.state === 'stopped' ? 'New run' : 'Start';
+    $('pause').disabled = !(s.state === 'running' || s.state === 'paused');
+    $('pause').textContent = s.state === 'paused' ? 'Resume' : 'Pause';
+    $('stop').disabled = !(s.state === 'running' || s.state === 'paused');
+  }
+
+  function setStatus(text, cls) { const el = $('status'); el.textContent = text; el.className = cls || ''; }
+
+  function onPosition(pos) {
+    const c = pos.coords;
+    lastFix = Date.now();
+    const acc = Math.round(c.accuracy);
+    setStatus(`GPS ±${acc} m`, acc <= 15 ? 'ok' : acc <= T.MAX_ACCURACY_M ? 'weak' : 'bad');
+    if (s.state !== 'running') return;
+    const p = { lat:c.latitude, lon:c.longitude, acc:c.accuracy, t:pos.timestamp };
+    const r = T.accept(s.last, p);
+    if (r.ok) { s.meters += r.meters; s.last = r.anchor; save(); render(); }
+    else if (r.anchor) { s.last = r.anchor; save(); }
+  }
+
+  function onError(err) {
+    if (err.code === 1) setStatus('Location permission denied. Enable it in settings.', 'bad');
+    else setStatus('Waiting for GPS…', 'weak');
+  }
+
+  function startGps() {
+    if (watchId !== null) return;
+    if (!('geolocation' in navigator)) { setStatus('No GPS available in this browser', 'bad'); return; }
+    watchId = navigator.geolocation.watchPosition(onPosition, onError,
+      { enableHighAccuracy:true, maximumAge:0, timeout:20000 });
+  }
+  function stopGps() { if (watchId !== null) navigator.geolocation.clearWatch(watchId); watchId = null; }
+
+  async function lockScreen() {
+    if (!('wakeLock' in navigator)) { $('note').textContent = 'Keep the screen on: this browser cannot hold it awake.'; return; }
+    try { wakeLock = await navigator.wakeLock.request('screen'); $('note').textContent = 'Screen will stay on while tracking.'; }
+    catch { $('note').textContent = 'Keep the screen on while running.'; }
+  }
+  function unlockScreen() { if (wakeLock) wakeLock.release().catch(()=>{}); wakeLock = null; }
+
+  function startTick() { if (!tick) tick = setInterval(render, 500); }
+  function stopTick() { clearInterval(tick); tick = null; }
+
+  $('start').onclick = () => {
+    s = { state:'running', meters:0, elapsedMs:0, runningSince:Date.now(), last:null };
+    save(); startGps(); lockScreen(); startTick(); render();
+  };
+  $('pause').onclick = () => {
+    if (s.state === 'running') {
+      s.elapsedMs = elapsed(); s.runningSince = null; s.state = 'paused';
+      unlockScreen();
+    } else if (s.state === 'paused') {
+      s.state = 'running'; s.runningSince = Date.now();
+      s.last = null; // don't count distance covered while paused
+      lockScreen();
+    }
+    save(); render();
+  };
+  $('stop').onclick = () => {
+    s.elapsedMs = elapsed(); s.runningSince = null; s.state = 'stopped';
+    save(); stopGps(); unlockScreen(); stopTick(); render();
+    setStatus('Run saved on screen. Tap New run to reset.', '');
+  };
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && s.state === 'running') {
+      lockScreen(); // wake locks are dropped when the page is hidden
+      s.last = null; // avoid a straight-line jump across any gap
+      save();
+    }
+    render();
+  });
+
+  // GPS stale warning
+  setInterval(() => {
+    if (s.state === 'running' && lastFix && Date.now() - lastFix > 15000) setStatus('GPS signal lost…', 'bad');
+  }, 3000);
+
+  // Restore an in-progress run (e.g. the browser reloaded the page)
+  load();
+  if (s.state === 'running' || s.state === 'paused') {
+    s.last = null; startGps(); startTick();
+    if (s.state === 'running') lockScreen();
+  }
+  render();
+
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+})();
+</script>
+</body>
+</html>
