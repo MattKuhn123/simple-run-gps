@@ -12,7 +12,7 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <style>
-  :root { color-scheme: dark; --bg:#111418; --fg:#f2f4f7; --dim:#8a94a3; --go:#22c55e; --pause:#f59e0b; --stop:#ef4444; }
+  :root { color-scheme: dark; --bg:#111418; --fg:#f2f4f7; --dim:#8a94a3; --go:#a7f3d0; --pause:#fde68a; --stop:#fecaca; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin:0; height:100%; background:var(--bg); color:var(--fg);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -33,14 +33,14 @@
   button:disabled { opacity:.25; }
   #start { background:var(--go); }
   #pause { background:var(--pause); }
-  #stop  { background:var(--stop); color:#fff; }
+  #stop  { background:var(--stop); }
   body { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
   #lock { flex:none; position:relative; overflow:hidden; width:100%; margin-bottom:12px; padding:16px 0; font-size:18px;
     background:#2a3038; color:var(--fg); touch-action:none; }
-  #lock .fill { position:absolute; inset:0; width:0; background:#3b82f6; transition:none; }
+  #lock .fill { position:absolute; inset:0; width:0; background:#c4b5fd; transition:none; }
   #lock.holding .fill { width:100%; transition:width 1s linear; }
   #lock span { position:relative; }
-  body.locked #lock { background:#1e3a8a; }
+  body.locked #lock { background:#ddd6fe; color:#0b0d10; }
   body.locked .controls { opacity:.3; pointer-events:none; }
   #note { font-size:13px; color:var(--dim); text-align:center; margin-top:14px; min-height:1.2em; }
 </style>
@@ -57,7 +57,7 @@
       <div><div class="val" id="pace">--:--</div><div class="label">pace / mi</div></div>
     </div>
   </main>
-  <button id="lock"><div class="fill"></div><span>🔓 Lock buttons</span></button>
+  <button id="lock"><div class="fill"></div><span>🔓 Lock</span></button>
   <div class="controls">
     <button id="start">Start</button>
     <button id="pause" disabled>Pause</button>
@@ -139,7 +139,7 @@
   function setLocked(v) {
     locked = v; localStorage.setItem(KEY + '-locked', v ? '1' : '0');
     document.body.classList.toggle('locked', v);
-    $('lock').querySelector('span').textContent = v ? '🔒 Locked · hold to unlock' : '🔓 Lock buttons';
+    $('lock').querySelector('span').textContent = v ? '🔒 Locked · hold to unlock' : '🔓 Lock';
   }
   function cancelHold() { clearTimeout(holdTimer); holdTimer = null; $('lock').classList.remove('holding'); }
   const lockBtn = $('lock');
