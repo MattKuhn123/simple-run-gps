@@ -34,6 +34,14 @@
   #start { background:var(--go); }
   #pause { background:var(--pause); }
   #stop  { background:var(--stop); color:#fff; }
+  body { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+  #lock { flex:none; position:relative; overflow:hidden; width:100%; margin-bottom:12px; padding:16px 0; font-size:18px;
+    background:#2a3038; color:var(--fg); touch-action:none; }
+  #lock .fill { position:absolute; inset:0; width:0; background:#3b82f6; transition:none; }
+  #lock.holding .fill { width:100%; transition:width 1s linear; }
+  #lock span { position:relative; }
+  body.locked #lock { background:#1e3a8a; }
+  body.locked .controls { opacity:.3; pointer-events:none; }
   #note { font-size:13px; color:var(--dim); text-align:center; margin-top:14px; min-height:1.2em; }
 </style>
 </head>
@@ -49,6 +57,7 @@
       <div><div class="val" id="pace">--:--</div><div class="label">pace / mi</div></div>
     </div>
   </main>
+  <button id="lock"><div class="fill"></div><span>🔓 Lock buttons</span></button>
   <div class="controls">
     <button id="start">Start</button>
     <button id="pause" disabled>Pause</button>
@@ -125,11 +134,30 @@
   function startTick() { if (!tick) tick = setInterval(render, 500); }
   function stopTick() { clearInterval(tick); tick = null; }
 
-  $('start').onclick = () => {
+  // Lock: one tap locks; unlocking needs a 1 second press-and-hold.
+  let locked = localStorage.getItem(KEY + '-locked') === '1', holdTimer = null;
+  function setLocked(v) {
+    locked = v; localStorage.setItem(KEY + '-locked', v ? '1' : '0');
+    document.body.classList.toggle('locked', v);
+    $('lock').querySelector('span').textContent = v ? '🔒 Locked · hold to unlock' : '🔓 Lock buttons';
+  }
+  function cancelHold() { clearTimeout(holdTimer); holdTimer = null; $('lock').classList.remove('holding'); }
+  const lockBtn = $('lock');
+  lockBtn.addEventListener('pointerdown', e => {
+    if (!locked) { setLocked(true); if (navigator.vibrate) navigator.vibrate(30); return; }
+    lockBtn.classList.add('holding');
+    holdTimer = setTimeout(() => { cancelHold(); setLocked(false); if (navigator.vibrate) navigator.vibrate([30, 60, 30]); }, 1000);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => lockBtn.addEventListener(ev, cancelHold));
+  lockBtn.addEventListener('contextmenu', e => e.preventDefault());
+  setLocked(locked);
+  const guard = fn => () => { if (!locked) fn(); };
+
+  $('start').onclick = guard(() => {
     s = { state:'running', meters:0, elapsedMs:0, runningSince:Date.now(), last:null };
     save(); startGps(); lockScreen(); startTick(); render();
-  };
-  $('pause').onclick = () => {
+  });
+  $('pause').onclick = guard(() => {
     if (s.state === 'running') {
       s.elapsedMs = elapsed(); s.runningSince = null; s.state = 'paused';
       unlockScreen();
@@ -139,12 +167,12 @@
       lockScreen();
     }
     save(); render();
-  };
-  $('stop').onclick = () => {
+  });
+  $('stop').onclick = guard(() => {
     s.elapsedMs = elapsed(); s.runningSince = null; s.state = 'stopped';
     save(); stopGps(); unlockScreen(); stopTick(); render();
     setStatus('Run saved on screen. Tap New run to reset.', '');
-  };
+  });
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && s.state === 'running') {
