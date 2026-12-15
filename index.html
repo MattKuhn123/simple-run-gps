@@ -32,8 +32,8 @@
   button { flex:1; border:0; border-radius:18px; padding:26px 0; font-size:22px; font-weight:700; color:#0b0d10; }
   button:disabled { opacity:.25; }
   #start { background:var(--go); }
-  #pause { background:var(--pause); }
   #stop  { background:var(--stop); }
+  #clear { background:var(--pause); }
   body { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
   #lock { flex:none; position:relative; overflow:hidden; width:100%; margin-bottom:12px; padding:16px 0; font-size:18px;
     background:#2a3038; color:var(--fg); touch-action:none; }
@@ -60,8 +60,8 @@
   <button id="lock"><div class="fill"></div><span>🔓 Lock</span></button>
   <div class="controls">
     <button id="start">Start</button>
-    <button id="pause" disabled>Pause</button>
     <button id="stop" disabled>Stop</button>
+    <button id="clear" disabled>Clear</button>
   </div>
   <div id="note"></div>
 
@@ -72,7 +72,7 @@
   const $ = id => document.getElementById(id);
   const KEY = 'run-tracker-state-v1';
 
-  // state: idle | running | paused | stopped
+  // state: idle | running | stopped (stopped = paused; Start resumes, Clear resets)
   let s = { state:'idle', meters:0, elapsedMs:0, runningSince:null, last:null };
   let watchId = null, wakeLock = null, tick = null, lastFix = null;
 
@@ -90,11 +90,9 @@
     $('miles').textContent = mi.toFixed(2);
     $('time').textContent = T.fmtDuration(ms);
     $('pace').textContent = mi >= 0.05 ? T.fmtDuration(ms / mi) : '--:--';
-    $('start').disabled = s.state === 'running' || s.state === 'paused';
-    $('start').textContent = s.state === 'stopped' ? 'New run' : 'Start';
-    $('pause').disabled = !(s.state === 'running' || s.state === 'paused');
-    $('pause').textContent = s.state === 'paused' ? 'Resume' : 'Pause';
-    $('stop').disabled = !(s.state === 'running' || s.state === 'paused');
+    $('start').disabled = s.state === 'running';
+    $('stop').disabled = s.state !== 'running';
+    $('clear').disabled = s.state !== 'stopped';
   }
 
   function setStatus(text, cls) { const el = $('status'); el.textContent = text; el.className = cls || ''; }
@@ -154,24 +152,23 @@
   const guard = fn => () => { if (!locked) fn(); };
 
   $('start').onclick = guard(() => {
-    s = { state:'running', meters:0, elapsedMs:0, runningSince:Date.now(), last:null };
-    save(); startGps(); lockScreen(); startTick(); render();
-  });
-  $('pause').onclick = guard(() => {
-    if (s.state === 'running') {
-      s.elapsedMs = elapsed(); s.runningSince = null; s.state = 'paused';
-      unlockScreen();
-    } else if (s.state === 'paused') {
+    if (s.state === 'stopped') {
       s.state = 'running'; s.runningSince = Date.now();
-      s.last = null; // don't count distance covered while paused
-      lockScreen();
+      s.last = null; // don't count distance covered while stopped
+    } else {
+      s = { state:'running', meters:0, elapsedMs:0, runningSince:Date.now(), last:null };
     }
-    save(); render();
+    save(); startGps(); lockScreen(); startTick(); render();
   });
   $('stop').onclick = guard(() => {
     s.elapsedMs = elapsed(); s.runningSince = null; s.state = 'stopped';
-    save(); stopGps(); unlockScreen(); stopTick(); render();
-    setStatus('Run saved on screen. Tap New run to reset.', '');
+    save(); stopGps(); unlockScreen(); render();
+    setStatus('Stopped. Start to continue, Clear to reset.', '');
+  });
+  $('clear').onclick = guard(() => {
+    s = { state:'idle', meters:0, elapsedMs:0, runningSince:null, last:null };
+    save(); stopTick(); render();
+    setStatus('Tap Start to find GPS', '');
   });
 
   document.addEventListener('visibilitychange', () => {
@@ -190,10 +187,8 @@
 
   // Restore an in-progress run (e.g. the browser reloaded the page)
   load();
-  if (s.state === 'running' || s.state === 'paused') {
-    s.last = null; startGps(); startTick();
-    if (s.state === 'running') lockScreen();
-  }
+  if (s.state === 'paused') s.state = 'stopped'; // older versions
+  if (s.state === 'running') { s.last = null; startGps(); startTick(); lockScreen(); }
   render();
 
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});

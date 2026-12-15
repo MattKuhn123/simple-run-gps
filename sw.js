@@ -1,5 +1,5 @@
 // Caches the app shell so it opens offline. Bump VERSION when files change.
-const VERSION = 'run-tracker-v4';
+const VERSION = 'run-tracker-v5';
 const FILES = ['./', 'index.html', 'tracker.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
